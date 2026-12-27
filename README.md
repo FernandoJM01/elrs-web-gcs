@@ -242,9 +242,9 @@ python3 -m unittest discover -s tools/analysis -t tools/analysis
 
 ## Team and contributions
 
-A team project, built with [@AustenLynn](https://github.com/AustenLynn), who wrote most of the core, gateway and measurement tools. The shared team repository is [AustenLynn/elrs-web-gcs](https://github.com/AustenLynn/elrs-web-gcs).
+A team project by **Fernando Juárez Medrano** ([@FernandoJM01](https://github.com/FernandoJM01)) and **Miguel Ángel Álvarez** ([@AustenLynn](https://github.com/AustenLynn)). The shared team repository is [AustenLynn/elrs-web-gcs](https://github.com/AustenLynn/elrs-web-gcs).
 
-**Fernando Juárez Medrano** ([@FernandoJM01](https://github.com/FernandoJM01)) worked on:
+Fernando's work includes:
 
 - the touch, keyboard and step flight modes
 - the pilot page's visual design and the guided failsafe recovery
