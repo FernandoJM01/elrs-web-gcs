@@ -1,14 +1,24 @@
-import { CHOICES, DISTANCE_CHOICES, INFO_CHOICES, TURN_CHOICES, distanceDurationMs, validatePresets } from './voicemaneuver.js';
+import { CHOICES, DISTANCE_CHOICES, INFO_CHOICES, SEQUENCE_CHOICES, THROTTLE_HOLD, TURN_CHOICES, distanceDurationMs, sequenceDurationMs, validatePresets } from './voicemaneuver.js';
 const LIMITS = Object.freeze({recordingMs:5000,uploadBytes:524288,uploadMs:6000,processingMs:5000,resultMs:6000,statusMs:500});
 const REASONS = new Set(['ready','core_stale','pilot_mismatch','not_armed','unsafe_state','not_normal','turtle_active','link_stale','link_lost','normal_unconfirmed']);
 // A thumb resting on the sticks gives a few per mille of roll/pitch/yaw: up to 6 % counts as centred.
 // A deliberate input beyond that still cancels at once.
 const NEUTRAL_BAND = 60;
 const neutral = manual => ['roll','pitch','yaw'].every(axis => Math.abs(manual[axis] ?? 0) <= NEUTRAL_BAND);
-/** Held manual control for voice: any held flight key, or any held stick except the throttle stick,
- *  where the pilot's thumb rests to keep height (its yaw is still checked through neutral()). */
-export const manualHeld = ({keys, pointers}) => keys > 0 || [...pointers].some(p => !p.throttle);
+/** Held manual control for voice: a held flight key. A thumb resting on an on-screen stick is not:
+ *  pilots keep both thumbs on the sticks in flight, so a stick counts only once it leaves the
+ *  neutral band (neutral() below), which stops a movement at once. */
+export const manualHeld = ({keys}) => keys > 0;
+/** Which recognized movements may run in flight: every one, or only the presentation routine. */
+const ARMED_COMMANDS = new Set(['all','presentation']);
 const validEpoch = value => Number.isSafeInteger(value) && value>=0;
+// «Sube N metros» said with the throttle stick below the hold centre (armed on the floor, stick at
+// the bottom): the climb starts from the centre instead, and afterwards voice keeps the throttle at
+// the centre (Normal mode holds that height) until the pilot takes it: throttle stick up to the
+// centre (a smooth hand-over), C or the cancel button (the throttle goes back to the stick: Normal
+// mode then comes down and lands), disarming, or losing the pilot page.
+const UP_CHOICES = new Set(['up_1m','up_2m']);
+const HOLD_RELEASES = new Set(['local','manual','reset','session_changed','configured']);
 
 export class VoiceController {
   // onInfo(choice): the page answers a command that never moves (photo, spoken status, AI view).
@@ -52,9 +62,10 @@ export class VoiceController {
       validatePresets(config);
       if (!['enabled','dry-run'].includes(config.execution)) throw new TypeError('invalid_config');
       if (config.limits && Object.keys(LIMITS).some(k=>config.limits[k]!==LIMITS[k])) throw new TypeError('invalid_config');
+      if (config.armedCommands!==undefined && !ARMED_COMMANDS.has(config.armedCommands)) throw new TypeError('invalid_config');
     }
     this.cancel('configured');
-    this.config=config ? {...validatePresets(config),execution:config.execution,limits:LIMITS} : null;
+    this.config=config ? {...validatePresets(config),execution:config.execution,armedCommands:config.armedCommands??'all',limits:LIMITS} : null;
     if (this.config) this.maneuver.configure(this.config);
   }
   setSession(value) {
@@ -103,7 +114,12 @@ export class VoiceController {
     } catch { if(generation===this.generation) this.emit('idle','request_failed'); }
     finally {clearTimeout(timer);if(generation===this.generation)this.abort=null;}
   }
+  /** Whether voice is holding the throttle at the centre for the pilot (after a climb from the floor). */
+  get holding() { return this.hold!=null; }
   cancel(reason,{clearRepeat=true,preserveReadiness=false}={}) {
+    // A deliberate cancel (C, a flight control) gives the throttle back; a lost condition, a stick
+    // that stops a movement or an interrupted recognition does not: the height stays held.
+    if(HOLD_RELEASES.has(reason))this.hold=null;
     const readiness=preserveReadiness && this.phase==='idle' && this.error==='not_ready' ? {reason:this.reason} : null;
     if(this.phase!=='idle')this.trace?.record('cancel');
     ++this.generation;
@@ -145,13 +161,23 @@ export class VoiceController {
   apply(manual,context={}) {
     // The engaged, visible, connected pilot page: losing it cancels everything, recording included.
     const sessionSafe=context.role==='pilot' && context.engaged===true && context.visible===true && context.focused===true && context.connected===true;
+    const stick=manual.throttle ?? 0;   // the pilot's own throttle stick
+    if(this.hold!=null && (!sessionSafe || context.armed!==true || stick>=THROTTLE_HOLD-NEUTRAL_BAND)){
+      this.hold=null;   // the pilot has the throttle again (picked up at the centre, disarmed, page lost)
+      if(this.phase==='idle' && !this.error)this.emit('idle');
+    }
+    if(this.hold!=null)manual={...manual,throttle:this.hold};
     // Hands off: sticks centred (within 6 %) and nothing held. Only a movement needs it: recording and
     // interpreting go on while the pilot flies; a result does not start, and a movement stops, under manual input.
     const handsOff=context.heldManual===false && neutral(manual);
     const age=this.now()-context.statusAt;
     const liveSafe=sessionSafe && context.voiceReady===true && context.armed===true && context.mode==='Normal' && age>=0 && age<LIMITS.statusMs;
-    if(this.config?.execution==='enabled' && this.busy && (!validEpoch(context.voiceEpoch) || context.voiceEpoch!==this.captureEpoch || (this.captureReady && !liveSafe))){
+    if(this.config?.execution==='enabled' && this.busy && (!validEpoch(context.voiceEpoch) || context.voiceEpoch!==this.captureEpoch)){
       this.interrupt({ready:context.voiceReady,reason:this.readiness?.reason});return {...manual};
+    }
+    if(this.config?.execution==='enabled' && this.busy && this.captureReady && !liveSafe){
+      // Flight readiness lost since the press: say which condition (armed, Normal, fresh status...).
+      this.cancel('context');this.emit('idle','not_ready',{reason:this.#notLive(context,age)});return {...manual};
     }
     if ((this.phase!=='idle'||this.maneuver.busy) && !sessionSafe) {this.cancel('context');return {...manual};}
     const pending=this.pending;
@@ -162,17 +188,41 @@ export class VoiceController {
       if(INFO_CHOICES.includes(pending.choice)){this.emit('idle',null,{info:pending.choice});this.onInfo(pending.choice);return {...manual};}
       // Recognized while disarmed: shown and spoken back, never executed, whatever the state is now.
       if(pending.practice){this.emit('idle',null,{practice:true});return {...manual};}
+      // Only the presentation routine moves the aircraft in flight when the gateway says so.
+      if(this.config?.armedCommands==='presentation' && pending.choice!=='none' && !SEQUENCE_CHOICES.includes(pending.choice)){this.emit('idle','presentation_only');return {...manual};}
       if(TURN_CHOICES.includes(pending.choice) && !this.config?.turn){this.emit('idle','turn_uncalibrated');return {...manual};}
+      if(SEQUENCE_CHOICES.includes(pending.choice) && sequenceDurationMs(pending.choice,this.config)===null){this.emit('idle','sequence_uncalibrated');return {...manual};}
       if(DISTANCE_CHOICES.includes(pending.choice) && distanceDurationMs(pending.choice,this.config)===null){this.emit('idle','distance_uncalibrated');return {...manual};}
       if(this.config?.execution==='dry-run'){this.emit('idle',null,{dryRun:true});return {...manual};}
-      if(!liveSafe){this.cancel('context');return {...manual};}
+      if(!liveSafe){this.cancel('context');this.emit('idle','not_ready',{reason:this.#notLive(context,age)});return {...manual};}
       if(!handsOff){this.emit('idle','sticks_in_use');return {...manual};}
       if(pending.choice==='none' || !this.maneuver.start(pending.choice)){this.emit('idle');return {...manual};}
+      // A sequence sets the throttle itself (and lands): then the pilot's throttle stick, wherever it
+      // rests, takes over as soon as it moves beyond the neutral band from there.
+      this.sequenceThrottle=this.maneuver.sequence ? stick : null;
+      if(this.maneuver.sequence)this.hold=null;
+      // A climb from below the hold centre (on the floor): climb from the centre, then hold there.
+      if(UP_CHOICES.has(pending.choice) && this.hold==null && stick<THROTTLE_HOLD-NEUTRAL_BAND){this.hold=THROTTLE_HOLD;manual={...manual,throttle:THROTTLE_HOLD};}
       this.trace?.record('maneuver_start');
       this.emit('executing');
     }
-    if(this.maneuver.busy && !(liveSafe && handsOff)){this.cancel('context');return {...manual};}
-    if(this.phase==='executing'&&!this.maneuver.busy){this.trace?.record('maneuver_end');this.emit('idle');}
-    return this.maneuver.busy ? this.maneuver.apply(manual) : {...manual};
+    const throttleKept=this.sequenceThrottle==null || Math.abs(stick-this.sequenceThrottle)<=NEUTRAL_BAND;
+    if(this.maneuver.busy && !(liveSafe && handsOff && throttleKept)){
+      // Say why it stopped: the pilot's own sticks, or a lost flight condition.
+      this.cancel('context');
+      if(liveSafe)this.emit('idle','stopped_by_sticks');else this.emit('idle','not_ready',{reason:this.#notLive(context,age)});
+      return {...manual};
+    }
+    if(this.phase==='executing'&&!this.maneuver.busy){this.trace?.record('maneuver_end');this.emit('idle',null,this.hold!=null?{holding:true}:{});}
+    if(!this.maneuver.busy) return {...manual};
+    const out=this.maneuver.apply(manual);
+    for(const event of this.maneuver.takeEvents?.() ?? [])this.onInfo(event,{sequence:this.choice});
+    return out;
+  }
+  #notLive(context,age) {
+    if(context.armed!==true)return 'not_armed';
+    if(context.mode!=='Normal')return 'not_normal';
+    if(!(age>=0 && age<LIMITS.statusMs))return 'core_stale';
+    return REASONS.has(this.readiness?.reason) && this.readiness.reason!=='ready' ? this.readiness.reason : null;
   }
 }

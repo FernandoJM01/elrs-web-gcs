@@ -248,4 +248,38 @@ test('describe requests are logged too', async () => {
  s.route.close();
 });
 
+// The page reports what it did with each result, so "understood but not flown" is in the log.
+test('outcome reports are logged for the active pilot only, small and validated, never acted on', async () => {
+ const s = logged();
+ const json = (o) => Buffer.from(JSON.stringify(o));
+ const type = { 'content-type': 'application/json' };
+ assert.equal(await s.call('/voice/outcome', type, json({ choice: 'turn_right_90', outcome: 'stopped_by_sticks' })), 200);
+ assert.deepEqual({ ...s.lines.at(-1), ms: undefined, bytes: undefined }, { ev: 'voice_outcome', name: 'fer', choice: 'turn_right_90', result: 'stopped_by_sticks', ms: undefined, bytes: undefined });
+ assert.equal(await s.call('/voice/outcome', type, json({ choice: 'wave', outcome: 'not_ready', reason: 'core_stale' })), 200);
+ assert.equal(s.lines.at(-1).reason, 'core_stale');
+ for (const bad of [{ choice: 'fly_away', outcome: 'done' }, { choice: 'wave', outcome: 'Done!' }, { choice: 'wave', outcome: 'done', reason: 'x y' }]) {
+  assert.equal(await s.call('/voice/outcome', type, json(bad)), 400, JSON.stringify(bad));
+ }
+ assert.equal(await s.call('/voice/outcome', type, Buffer.from('{'.repeat(300))), 413);
+ assert.equal(await s.call('/voice/outcome', { ...type, 'x-voice-capability': 'stolen' }, json({ choice: 'wave', outcome: 'done' })), 403);
+ assert.equal(await s.call('/voice/outcome', { ...type, origin: 'http://evil.test' }, json({ choice: 'wave', outcome: 'done' })), 403);
+ s.route.close();
+});
+test('config exposes takeoffMs only when set', async () => {
+ for (const [voice, expected] of [[{}, undefined], [{ takeoffMs: 3000 }, 3000]]) {
+  const s = presentation({ voice });
+  const { data } = await s.call({ url: '/voice/config', method: 'GET' });
+  assert.equal(data.takeoffMs, expected);
+  s.route.close();
+ }
+});
+test('config exposes armedCommands (default all)', async () => {
+ for (const [voice, expected] of [[{}, 'all'], [{ armedCommands: 'presentation' }, 'presentation']]) {
+  const s = presentation({ voice });
+  const { data } = await s.call({ url: '/voice/config', method: 'GET' });
+  assert.equal(data.armedCommands, expected);
+  s.route.close();
+ }
+});
+
 test('the gateway accepts audio/wav recordings',async()=>{const s=setup();assert.equal((await s.request({'content-type':'audio/wav'}).done).status,200);assert.equal(s.calls,1);s.route.close();});

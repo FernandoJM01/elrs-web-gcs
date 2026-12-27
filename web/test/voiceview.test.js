@@ -27,8 +27,10 @@ test('presentation commands are labelled, with turn durations from the calibrati
   setLanguage('es');
   const turn = { strength: 300, degPerS: 90 };
   const action = (choice, config) => view.voiceFeedback({ phase: 'ready', choice, transcript: 'x' }, { config }).action;
-  assert.equal(action('turn_360', { turn }), 'Vuelta completa (360°) · 4000 ms');
-  assert.equal(action('wave', { turn }), 'Saludo · 888 ms');
+  assert.equal(action('turn_360', { turn }), 'Vuelta completa a la derecha (360°) · 4000 ms');
+  assert.equal(action('turn_left_360', { turn }), 'Gira 360° a la izquierda · 4000 ms');
+  assert.equal(action('wave', { turn }), 'Saludo: despega 1 m, avanza 1 m, gira 90° der., foto con «¡Bienvenidos!», otra foto, aterriza · sin calibrar');
+  assert.equal(action('wave', { turn, move: { strength: 300, mPerS: 1 }, climb: { strength: 250, mPerS: 0.5 }, descend: { strength: 200, mPerS: 0.5 } }), 'Saludo: despega 1 m, avanza 1 m, gira 90° der., foto con «¡Bienvenidos!», otra foto, aterriza · 17.5 s');
   assert.equal(action('turn_left_90', {}), 'Gira 90° a la izquierda · sin calibrar');
   assert.equal(action('describe_view', {}), '¿Qué ves? (IA)');
   setLanguage('en');
@@ -45,9 +47,10 @@ test('distance commands are labelled with their calibrated duration', () => {
   assert.equal(action('forward_2m', config), 'Avanza 2 m · 2000 ms');
   assert.equal(action('up_1m', config), 'Sube 1 m · 2000 ms');
   assert.equal(action('backward_1m', {}), 'Retrocede 1 m · sin calibrar');
+  assert.equal(action('down_1m', { descend: { strength: 300, mPerS: 0.5 } }), 'Baja 1 m · 2000 ms');
   setLanguage('en');
   assert.equal(action('up_2m', config), 'Up 2 m · 4000 ms');
-  assert.equal(view.voiceFeedback({ phase: 'idle', error: 'distance_uncalibrated', choice: 'up_1m' }).text, 'No action: Distance not calibrated (voice.move / voice.climb)');
+  assert.equal(view.voiceFeedback({ phase: 'idle', error: 'distance_uncalibrated', choice: 'up_1m' }).text, 'No action: Distance not calibrated (voice.move / voice.climb / voice.descend)');
 });
 test('practice and simulation results are spoken back so recognition can be checked on the ground', () => {
   const turn = { strength: 300, degPerS: 90 };

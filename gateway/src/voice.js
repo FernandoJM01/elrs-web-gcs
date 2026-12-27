@@ -37,18 +37,20 @@ function readBody(req, signal, maxBytes = VOICE_LIMITS.uploadBytes, tooLarge = '
 /** Raw authenticated audio only. No CORS, file storage, model numeric parameters or raw provider errors. */
 // log: the connection log. One line per command/describe request: size, timing and result (choice or
 // error code), and the heard text only with voice.logTranscripts (for debugging recognition).
+// /voice/outcome: the pilot page reports what it did with a result (started, done, practice, or the
+// error that stopped it), so a command that was understood but not flown can be explained from the log.
 export function voiceRoutes({cfg,hub,sessions,provider,now=()=>performance.now(),log=()=>{}}) {
   const states=new Map(), work=new Set(), looks=new Map();let pipeline=false,describing=false,closed=false;
   const invalidator=c=>{for(const task of work)if(task.record===c)task.controller.abort(fail(409,'session_changed'));for(const [key,state]of states)if(state.record===c)states.delete(key);};
   hub.voiceInvalidators.add(invalidator);
   const route=async(req,res)=>{
     let path;try{path=new URL(req.url,'http://local').pathname;}catch{return false;}
-    if(path!=='/voice/config'&&path!=='/voice/command'&&path!=='/voice/describe')return false;
+    if(path!=='/voice/config'&&path!=='/voice/command'&&path!=='/voice/describe'&&path!=='/voice/outcome')return false;
     // IncomingMessage can emit a transport error after abort cleanup has completed.
     // Keep a request-lifetime backstop; the upload listener still handles active errors.
     req.on('error', () => {});
     let task,state,timer,onDisconnect;
-    const diag={ev:path==='/voice/describe'?'voice_describe':'voice',name:null,bytes:0,started:now()};
+    const diag={ev:path==='/voice/describe'?'voice_describe':path==='/voice/outcome'?'voice_outcome':'voice',name:null,bytes:0,started:now()};
     try {
       const user=sessions.get(cookieToken(req));if(!user)throw fail(401,'unauthorized');
       diag.name=user.name??null;
@@ -56,14 +58,24 @@ export function voiceRoutes({cfg,hub,sessions,provider,now=()=>performance.now()
       if(path==='/voice/config'){
         if(req.method!=='GET')throw fail(405,'method_not_allowed');
         if(req.headers.origin!==undefined&&!sameOrigin(req))throw fail(403,'forbidden');
-        const {execution='dry-run',shortMs=250,mediumMs=500,strength=50,turn=null,move=null,climb=null}=cfg.voice;
-        send(res,200,{execution,shortMs,mediumMs,strength,...(turn?{turn}:{}),...(move?{move}:{}),...(climb?{climb}:{}),limits:VOICE_LIMITS});return true;
+        const {execution='dry-run',shortMs=250,mediumMs=500,strength=50,turn=null,move=null,climb=null,descend=null,takeoffMs=null,armedCommands='all'}=cfg.voice;
+        send(res,200,{execution,shortMs,mediumMs,strength,armedCommands,...(turn?{turn}:{}),...(move?{move}:{}),...(climb?{climb}:{}),...(descend?{descend}:{}),...(takeoffMs!=null?{takeoffMs}:{}),limits:VOICE_LIMITS});return true;
       }
       if(req.method!=='POST')throw fail(405,'method_not_allowed');
       if(!sameOrigin(req))throw fail(403,'forbidden');
       const sessionText=req.headers['x-voice-session'],capability=req.headers['x-voice-capability'],requestId=req.headers['x-voice-request'];
       if(typeof sessionText!=='string'||!/^\d{1,10}$/.test(sessionText)||!Number.isInteger(Number(sessionText))||Number(sessionText)<1||Number(sessionText)>0xffffffff)throw fail(400,'invalid_session');
       const session=Number(sessionText);
+      if(path==='/voice/outcome'){
+        // Diagnostics only: logged, never acted on. The exact active pilot, a tiny JSON body.
+        if(typeof capability!=='string'||capability.length>128||!hub.authorizeVoice({user,session,capability}))throw fail(403,'forbidden');
+        const body=await readBody(req,new AbortController().signal,256,'too_large','invalid_body');
+        let data;try{data=JSON.parse(body.toString('utf8'));}catch{throw fail(400,'invalid_body');}
+        const code=/^[a-z_]{1,40}$/;
+        if(!CHOICES.includes(data?.choice)||!code.test(data.outcome??'')||(data.reason!=null&&!code.test(data.reason)))throw fail(400,'invalid_body');
+        Object.assign(diag,{bytes:body.length,choice:data.choice,result:data.outcome,...(data.reason?{reason:data.reason}:{})});
+        send(res,200,{ok:true});return true;
+      }
       if(path==='/voice/describe'){
         // Never moves the aircraft: no flight readiness, only the exact active pilot.
         if(typeof capability!=='string'||capability.length>128||!hub.authorizeVoice({user,session,capability}))throw fail(403,'forbidden');
@@ -173,7 +185,7 @@ export function voiceRoutes({cfg,hub,sessions,provider,now=()=>performance.now()
       if(task){req.off('aborted',onDisconnect);res.off?.('close',onDisconnect);work.delete(task);if(task.describe)describing=false;else state.busy=false;}
       // Drain rejected bodies without buffering or affecting the independent WebSocket path.
       if(!req.readableEnded)req.resume();
-      if((path==='/voice/command'||path==='/voice/describe')&&diag.result!==undefined){const {started,...line}=diag;log({...line,ms:Math.round(now()-started)});}
+      if(path!=='/voice/config'&&diag.result!==undefined){const {started,...line}=diag;log({...line,ms:Math.round(now()-started)});}
     }
     return true;
   };

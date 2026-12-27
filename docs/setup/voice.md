@@ -56,19 +56,22 @@ Eight more commands, for demonstrations. Three never move the aircraft; five are
 | «Gira 45 / 90 / 120 / 180 grados a la izquierda / derecha» / "turn left / right 120 degrees" | `turn_left_45` … `turn_right_180` | Yaw only, for angle / `degPerS` seconds. Other angles, or no direction, give no action. |
 | «Media vuelta», «mira al público» / "face the audience" | `turn_right_180` | Yaw right for 180 / `degPerS` seconds. |
 | «Da una vuelta completa» / "spin around" | `turn_360` | Yaw right for 360 / `degPerS` seconds. |
-| «Saluda al público» / "wave to the audience" | `wave` | Yaw left 20°, right 40°, left 20°: back to the starting heading. |
+| «Vuelta completa a la izquierda», «360 izquierda» / "spin around to the left" | `turn_left_360` | Yaw left for 360 / `degPerS` seconds. |
+| «Saluda al público» / "wave to the audience" | `wave` | The presentation routine, said **armed on the floor**: take off and climb 1 m (throttle centre + `climb.strength`, for `takeoffMs` + 1 m ÷ `climb.mPerS`: on 2026-12-02 a climb without it reached only ~30 cm because ~3 s went on leaving the floor, so set `takeoffMs` 0–5000), settle, forward 1 m, settle, turn right 90°, hover 1 s, a photo while the pilot's page says «¡Bienvenidos!» (2.5 s), a second photo 1 s (all hovering; the desktop shows both photos side by side over the video for 20 s), then land at minimum throttle for 8 s (like the core's LANDING). Photos taken while armed are kept in memory and downloaded only once the drone is DISARMED: a download can take focus from the window, and on blur the page releases control (on 2026-12-02 both greetings stopped at their first photo, the core held, then landed). It sets the throttle itself (centre 500 = hold height in Normal); moving the throttle stick more than 6 % from where it rested, or any other stick, hands control back at once. Needs `turn`, `move` and `climb`. |
 
 | «Avanza / retrocede un metro / dos metros» / "go forward one meter" | `forward_1m`, `forward_2m`, `backward_1m`, `backward_2m` | Pitch at `move.strength` for metres / `move.mPerS` seconds. |
 | «Sube un metro / dos metros», «levanta el dron un metro» / "go up one meter" | `up_1m`, `up_2m` | Throttle = the pilot's own hover stick + `climb.strength`, for metres / `climb.mPerS` seconds, then back to the pilot's stick. |
+| «Baja un metro», «desciende un metro», «un metro abajo» / "go down one meter" | `down_1m` | Throttle = the pilot's own hover stick − `descend.strength`, for 1 / `descend.mPerS` seconds, then back to the pilot's stick. Off until `descend` is calibrated. |
 
-Any other angle or distance, going down, negation and compound requests still give no action.
+Any other angle or distance, going down more than 1 m, negation and compound requests still give no action.
 
 **Ruling (2026-12-01, requested by the team for the flight demo): voice may now push the throttle,
 up only.** `up_1m`/`up_2m` add a bounded push (≤ 400 per mille) on top of the pilot's live throttle
 for a calibrated time; Normal mode holds height at the pilot's stick, so the climb ends where the
-pilot left it. There is deliberately no voice descent: the aircraft reports no height, and a timed
-descent from a low hover would reach the ground. All other voice rules stay: never arms, needs
-Normal + armed + live RF + the engaged pilot, any manual input or **C** cancels at once, and no
+pilot left it. **Amended 2026-12-02 at the pilot's request:** `down_1m` pulls the throttle below the
+pilot's stick by its own `descend` calibration (≤ 400 per mille; it never borrows `climb`). The
+aircraft reports no height, so only say it from 2 m or higher. All other voice rules stay: never arms, needs
+Normal + armed + live RF + the engaged pilot, any deliberate manual input or **C** cancels at once, and no
 command queue. Metres are open-loop estimates (stick time × measured speed), never measured
 distances; expect wind and battery to change them.
 
@@ -107,16 +110,54 @@ for `degPerS`, command «da una vuelta completa», note the angle actually turne
 **Distances need their own calibrations** and stay off without them (`distance_uncalibrated`):
 
 ```json
-"move": { "strength": 300, "mPerS": 1.5 }, "climb": { "strength": 200, "mPerS": 1.0 }
+"move": { "strength": 300, "mPerS": 1.5 }, "climb": { "strength": 200, "mPerS": 1.0 },
+"descend": { "strength": 300, "mPerS": 0.6 }
 ```
 
-`move.strength` (1–500 per mille) is the pitch deflection, `climb.strength` (1–400) the throttle push
-above hover; `mPerS` is the speed actually reached (0.25–3 m/s forward, 0.25–2 m/s up, so 2 m lasts at
-most 8 s). The first guesses above are deliberately fast, so an uncalibrated command moves *less*
+`move.strength` (1–1000 per mille) is the pitch deflection, `climb.strength` (1–400) the throttle push
+above hover and `descend.strength` (1–400) the pull below it; `mPerS` is the speed actually reached
+(0.1–3 m/s forward or back, so 2 m lasts at most 20 s; 0.25–2 m/s up or down, at most 8 s). Measured
+2026-12-02 at speed Slow: 45 % pitch for 1.7 s moved only about 20 cm (~0.12 m/s); the descent
+(300, 0.6) was right as flown. The first guesses above are deliberately fast, so an uncalibrated command moves *less*
 than asked. Calibrate in a supervised Normal-mode flight from a hover at about 1.5 m: say «avanza un
 metro», measure the distance flown, set `mPerS = guess × metres flown / 1`; the same with «sube un
-metro» for `climb`. Read the hover throttle from the flight's stick log
+metro» for `climb` and «baja un metro» (from 2 m or higher) for `descend`. Read the hover throttle from the flight's stick log
 (`/var/log/crsf-core/events.jsonl`) if the climb looks wrong.
+
+**Thumbs on the sticks (2026-12-02).** Touching or resting a thumb on an on-screen joystick no
+longer counts as manual input: in flight the pilot keeps both thumbs on the sticks, and every tiny
+movement used to cancel the voice maneuver within milliseconds (understood, never flown). Now a
+joystick stops a movement only when it leaves the neutral band (6 % on roll, pitch or yaw); the
+page then says «Detenido: moviste un stick». Flight keys and step buttons still stop it at once.
+
+**Only the greeting in flight (`"armedCommands": "presentation"`).** With this gateway setting the
+only voice command that moves the armed drone is «saluda al público»; any other movement is shown
+as «En vuelo solo se ejecuta «saluda al público»». Info commands (photo, status, ¿qué ves?) and
+disarmed practice work as before. `"all"` (the default) allows every movement again, which
+calibration needs. Set it with `sudo bash ~/pi-setup/set-calibration.sh flight=presentation` (or
+`flight=all`).
+
+**«Sube un metro» from the floor (2026-12-02).** After arming, the throttle stick sits at the
+bottom, so a push on top of it (0 + 40 %) stayed below the hold centre and the drone never left
+the floor. Now, when a climb starts with the stick below the centre, it climbs from the centre
+(500 + `climb.strength`) and afterwards voice keeps the throttle at the centre, where Normal mode
+holds the height («Altura sostenida por voz…»). Other voice commands work from there (relative to
+the held centre). The pilot takes the throttle back by raising the stick to the centre (a smooth
+hand-over), with **C** / the cancel button (the throttle returns to the stick at the bottom and the
+drone comes down and lands), by disarming, or by losing the pilot page. A stick that stops a
+movement keeps the height held. Said while hovering on the stick, a climb stays relative to the
+stick, as before.
+
+**The microphone is opened only while disarmed.** Opening it (getUserMedia) freezes an iPhone page
+for about 0.4 s. Armed, that gap in commands sends the core to HOLD in the air, or to LANDING and a
+disarm on the floor (seen on 2026-12-02: «saluda» could not start because the tap itself disarmed
+the drone). So an armed press with a closed microphone is refused («Micrófono cerrado: desarma…»),
+and while disarmed the page reopens a closed microphone in the background (a spoken answer or a
+silent recording can close it on iOS).
+
+**Diagnostics.** Each recognized command also produces a `voice_outcome` line in
+`/var/log/gcs-gateway/events.jsonl`: `started`, `done`, `practice`, or the error that stopped it
+(`not_ready` with its reason, `stopped_by_sticks`, `presentation_only`, `…_uncalibrated`).
 
 Turns are open-loop timed yaw like the other voice maneuvers: any manual input, **C**, a lost
 condition or a hidden page stops them at once, and throttle stays manual. A turn does not change what

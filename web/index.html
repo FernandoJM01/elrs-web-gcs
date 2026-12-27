@@ -68,6 +68,15 @@
         </div>
         <!-- Voice answers (status, AI description, photo): a caption along the bottom of the video -->
         <div id="voice-answer" class="voice-answer" role="status" aria-live="polite" hidden></div>
+        <!-- The greeting routine's photo, shown over the video for a moment (it is also saved) -->
+        <figure id="wave-photo" class="wave-photo" data-count="1" hidden>
+          <div class="wave-photo-grid">
+            <img id="wave-photo-img-1" alt="Foto tomada por el dron durante el saludo" data-i18n-alt="voice.wave.photo.alt">
+            <img id="wave-photo-img-2" alt="Segunda foto del saludo, después de «¡Bienvenidos!»" data-i18n-alt="voice.wave.photo.alt2" hidden>
+          </div>
+          <figcaption><span data-i18n="voice.wave.photo">📸 Fotos del saludo</span> <span id="wave-photo-name"></span></figcaption>
+          <button id="wave-photo-close" type="button" aria-label="Cerrar foto" data-i18n-aria-label="voice.wave.photo.close">×</button>
+        </figure>
       </div>
       <dl class="telemetry">
         <dt><span data-i18n="battery">Batería</span></dt><dd id="t-battery">—</dd>
@@ -213,6 +222,9 @@
       <button id="btn-voice-cancel"><span data-i18n="cancel.c">Cancelar · C</span></button>
       <button id="btn-voice-tests" aria-expanded="false" aria-controls="voice-tests" title="Pruebas y calibración" data-i18n-title="voice.tests.title">⚙</button>
     </div>
+    <!-- Presentation routine (desktop): the same path as saying «saluda al público»; while it flies
+         the button stops it. Practice (no movement) while disarmed. -->
+    <button id="btn-wave" class="wave-btn" type="button" data-state="idle" title="Despega 1 m, avanza 1 m, gira 90° a la derecha, dice «¡Bienvenidos!» mientras toma una foto, toma otra foto y aterriza" data-i18n-title="voice.wave.title"><span class="wave-icon" aria-hidden="true">👋</span><span id="btn-wave-label" data-i18n="voice.wave.button">Saludar al público</span></button>
     <div class="voice-feedback">
       <span id="voice-badge"><span data-i18n="simulation">SIMULACIÓN</span></span>
       <span id="voice-unavailable"><span data-i18n="voice.unavailable.on.this.connection">Voz no disponible en esta conexión</span></span>
@@ -229,9 +241,11 @@
       <button data-voice-choice="turn_left_90">← 90°</button>
       <button data-voice-choice="turn_left_120">← 120°</button>
       <button data-voice-choice="turn_right_180">180°</button>
-      <button data-voice-choice="turn_360">360°</button>
-      <button data-voice-choice="wave">Saludo</button>
+      <button data-voice-choice="turn_360">360° →</button>
+      <button data-voice-choice="turn_left_360">← 360°</button>
+      <button data-voice-choice="wave">Saludo (secuencia)</button>
       <button data-voice-choice="up_1m">↑ 1 m</button>
+      <button data-voice-choice="down_1m">↓ 1 m</button>
       <button data-voice-choice="forward_1m">Avanza 1 m</button>
       <button data-voice-choice="backward_1m">Retrocede 1 m</button>
       <button data-voice-choice="status_report">Estado</button>

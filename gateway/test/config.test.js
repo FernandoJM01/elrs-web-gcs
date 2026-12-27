@@ -63,8 +63,12 @@ test('voice accepts an optional turn calibration and vision model, and rejects b
   assert.equal(cfg.voice.visionModel,'gpt-5.5');
   assert.equal(validateConfig({...DEFAULTS,voice:{logTranscripts:true}}).voice.logTranscripts,true);
   assert.throws(()=>validateConfig({...DEFAULTS,voice:{logTranscripts:'yes'}}),/voice/);
+  assert.equal(validateConfig({...DEFAULTS,voice:{armedCommands:'presentation'}}).voice.armedCommands,'presentation');
+  assert.throws(()=>validateConfig({...DEFAULTS,voice:{armedCommands:'everything'}}));
+  assert.equal(validateConfig({...DEFAULTS,voice:{takeoffMs:3000}}).voice.takeoffMs,3000);
+  assert.throws(()=>validateConfig({...DEFAULTS,voice:{takeoffMs:9000}}));
   const d=validateConfig({...DEFAULTS,voice:{move:{strength:300,mPerS:1},climb:{strength:250,mPerS:0.5}}});
   assert.deepEqual([d.voice.move,d.voice.climb],[{strength:300,mPerS:1},{strength:250,mPerS:0.5}]);
-  for(const voice of [{move:{strength:900,mPerS:1}},{climb:{strength:250,mPerS:9}},{turn:{strength:1001,degPerS:90}},{turn:{strength:300,degPerS:10}},{turn:'fast'},{visionModel:''},{visionModel:'a b'},{visionModel:42}])
+  for(const voice of [{move:{strength:1001,mPerS:1}},{climb:{strength:250,mPerS:9}},{turn:{strength:1001,degPerS:90}},{turn:{strength:300,degPerS:10}},{turn:'fast'},{visionModel:''},{visionModel:'a b'},{visionModel:42}])
     assert.throws(()=>validateConfig({...DEFAULTS,voice}),/voice/,JSON.stringify(voice));
 });

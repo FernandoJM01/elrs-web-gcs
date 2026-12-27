@@ -112,7 +112,7 @@ const message = text => ({ output: [{ type: 'reasoning', summary: [] }, { type: 
 
 test('decision instructions teach the presentation commands and still refuse distances', () => {
   const developer = buildDecisionRequest('x').input[0].content;
-  for (const phrase of ['describe_view', 'status_report', 'take_photo', 'turn_left_45', 'turn_right_90', 'turn_left_120', 'turn_right_180', 'turn_360', 'wave', 'gira 120 grados a la izquierda', 'forward_1m', 'forward_2m', 'backward_1m', 'backward_2m', 'up_1m', 'up_2m', 'sube un metro', 'baja', '90 grados derecha', 'noventa', 'vuelta completa', 'un metro arriba', '1 metro adelante',
+  for (const phrase of ['describe_view', 'status_report', 'take_photo', 'turn_left_45', 'turn_right_90', 'turn_left_120', 'turn_right_180', 'turn_360', 'wave', 'gira 120 grados a la izquierda', 'forward_1m', 'forward_2m', 'backward_1m', 'backward_2m', 'up_1m', 'up_2m', 'down_1m', 'baja un metro', 'turn_left_360', 'vuelta completa a la izquierda', 'sube un metro', 'baja', '90 grados derecha', 'noventa', 'vuelta completa', 'un metro arriba', '1 metro adelante',
     '¿qué ves?', 'dron status', 'toma una foto', 'mira al público', 'saluda al público', 'avanza dos metros']) assert.ok(developer.includes(phrase), phrase);
 });
 test('describe sends the frame as a low-detail data URL to the Responses API in the chosen language', async () => {

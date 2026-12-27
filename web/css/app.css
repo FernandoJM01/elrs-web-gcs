@@ -337,3 +337,33 @@ button.announce { display: inline-flex; flex: none; align-items: center; gap: 5p
 .voice-tests-cal { margin: 0; font-size: 12px; opacity: .8; }
 .voice-tests-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .voice-tests-grid button { padding: 8px 6px; font-size: 13px; line-height: 1.2; white-space: normal; }
+
+/* Saludar al público (desktop): the presentation routine, set apart from the microphone controls.
+   While it flies the same button stops it, and fills as the routine progresses. */
+#voice-panel .wave-btn { --progress: 0; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: 4px;
+  padding: 4px 12px; border-radius: 14px; border-color: var(--accent); color: var(--accent-light);
+  background: linear-gradient(90deg, rgba(91, 168, 255, .35) calc(var(--progress) * 100%), rgba(91, 168, 255, .12) 0); }
+#voice-panel .wave-btn:not(:disabled):hover { background-color: rgba(91, 168, 255, .22); border-color: var(--accent-light); }
+#voice-panel .wave-btn[data-state="running"] { border-color: var(--warn); color: #ffe3b8;
+  background: linear-gradient(90deg, rgba(255, 184, 77, .32) calc(var(--progress) * 100%), rgba(255, 184, 77, .1) 0); }
+.wave-icon { font-size: 15px; line-height: 1; }
+/* Desktop only: hidden with the touch sticks and on phones. */
+body[data-input="touch"] #voice-panel .wave-btn { display: none; }
+@media (orientation: portrait), (max-height: 450px) { #voice-panel .wave-btn { display: none; } }
+
+/* The greeting's photo: a card in the top-right corner of the video, never over the sticks. */
+.wave-photo { position: absolute; z-index: 3; top: 10px; right: 10px; width: min(36%, 360px); margin: 0; padding: 6px 6px 4px;
+  border-radius: 12px; background: rgba(10, 14, 20, .92); border: 1px solid var(--accent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .5); animation: wave-photo-in .35s ease-out; }
+.wave-photo[hidden] { display: none; }
+.wave-photo[data-count="2"] { width: min(56%, 620px); }
+.wave-photo-grid { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+.wave-photo img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; background: #05080c; }
+.wave-photo img[hidden] { display: none; }
+.wave-photo img:nth-child(2) { animation: wave-photo-in .35s ease-out; }
+.wave-photo figcaption { margin-top: 4px; font-size: 12px; color: var(--accent-light); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#wave-photo-name { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.wave-photo button { position: absolute; top: -10px; right: -10px; width: 26px; height: 26px; padding: 0; border-radius: 50%;
+  font-size: 16px; line-height: 1; background: var(--raised); border-color: var(--accent); }
+@keyframes wave-photo-in { from { opacity: 0; transform: scale(.85) translateY(-8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .wave-photo, .wave-photo img { animation: none; } }

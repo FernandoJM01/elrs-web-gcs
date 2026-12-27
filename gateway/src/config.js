@@ -26,7 +26,8 @@ export function validateConfig(cfg) {
     try {
       if (typeof cfg.voice !== 'object' || Array.isArray(cfg.voice)) throw Error();
       const voice = { execution: 'dry-run', shortMs: 250, mediumMs: 500, strength: 50, ...cfg.voice };
-      if (!['dry-run', 'enabled'].includes(voice.execution) || Object.keys(voice).some(k => !['execution','shortMs','mediumMs','strength','turn','move','climb','visionModel','logTranscripts'].includes(k))) throw Error();
+      if (!['dry-run', 'enabled'].includes(voice.execution) || Object.keys(voice).some(k => !['execution','shortMs','mediumMs','strength','turn','move','climb','descend','takeoffMs','visionModel','logTranscripts','armedCommands'].includes(k))) throw Error();
+      if (voice.armedCommands !== undefined && !['all', 'presentation'].includes(voice.armedCommands)) throw Error();
       if (voice.logTranscripts !== undefined && typeof voice.logTranscripts !== 'boolean') throw Error();
       if (voice.visionModel !== undefined && (typeof voice.visionModel !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(voice.visionModel))) throw Error();
       validatePresets(voice);

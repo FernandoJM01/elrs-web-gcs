@@ -19,7 +19,7 @@ import { ControlTrace } from './controltrace.js';
 import { VoiceCapture } from './voicecapture.js';
 import { VoiceTrace } from './voicetrace.js';
 import { VoiceController, manualHeld } from './voicecontroller.js';
-import { VoiceManeuver } from './voicemaneuver.js';
+import { VoiceManeuver, sequenceDurationMs } from './voicemaneuver.js';
 import { spokenFeedback, voiceError, voiceFeedback } from './voiceview.js';
 import { describeFrame, grabFrame, photoName, primeSpeech, saveBlob, speak, statusSentence, stopSpeaking } from './voiceinfo.js';
 import { FlightAnnouncer } from './announcer.js';
@@ -61,6 +61,7 @@ let me = null;        // the signed-in pilot ({name, admin}), from GET /me
 let noUsers = false;
 let loginRequired = false;
 let status = null;
+let voiceCancelReason = null;   // why an executing voice maneuver was cancelled (for the outcome log)
 let seq = 0;
 let mode = 0;
 const switches = new Switches();   // speed (CH7) and turtle (CH8)
@@ -77,7 +78,6 @@ let voicePrepared = false;
 let voiceLoad = 0;
 let statusAt = -Infinity;
 const heldFlightKeys = new Set();
-const heldFlightPointers = new Map();   // pointerId -> {throttle}: true for the throttle (left) stick
 let voicePreviousPhase = 'idle';
 let voiceOwner = null;
 const capture = new VoiceCapture({ keepOpen: true });   // opened once at «Micrófono»: no iPhone freeze in flight
@@ -109,19 +109,45 @@ function voiceNotice(key) {
   voiceDisplay = () => { $('voice-state').textContent = t(key); $('voice-state').title = ''; };
   voiceDisplay();
 }
-const voice = new VoiceController({ trace: voiceTrace, capture, maneuver: new VoiceManeuver(), onInfo: choice => { runVoiceInfo(choice); }, onState: state => {
+const voice = new VoiceController({ trace: voiceTrace, capture, maneuver: new VoiceManeuver(), onInfo: (choice, meta) => { runVoiceInfo(choice, meta); }, onState: state => {
   announcer.setRecording(state.phase === 'recording');   // the microphone must not hear alerts
   if (state.phase === 'idle') voiceOwner = null;
   const previousPhase = voicePreviousPhase;
   voiceDisplay = () => renderVoiceFeedback(state, previousPhase);
   voiceDisplay();
   voicePreviousPhase = state.phase;
+  reportVoiceOutcome(state, previousPhase);
   // Practice (disarmed) and simulation: say what was understood, to check recognition on the ground.
   const spoken = spokenFeedback(state);
   if (spoken) speak(spoken, getLanguage());
 }});
+// Tells the gateway log what happened to each recognized command: started, done, practice, or the
+// error that stopped it. Fire and forget: diagnostics only, never needed to fly.
+function voiceOutcome(state, previousPhase) {
+  if (state.phase === 'executing') return 'started';
+  if (state.phase !== 'idle' || !['ready', 'executing'].includes(previousPhase)) return null;
+  if (state.error) return state.error;
+  if (state.practice) return 'practice';
+  if (state.dryRun) return 'dry_run';
+  if (state.info) return 'info';
+  return previousPhase === 'executing' ? 'done' : 'no_action';
+}
+function reportVoiceOutcome(state, previousPhase) {
+  let outcome = voiceOutcome(state, previousPhase);
+  let reason = state.reason;
+  if (outcome === 'done' && voiceCancelReason) { outcome = 'cancelled'; reason = voiceCancelReason; }
+  if (state.phase === 'idle') voiceCancelReason = null;
+  const s = voice.session;
+  if (!outcome || !s || !/^[a-z_]{1,40}$/.test(outcome)) return;
+  fetch('/voice/outcome', {
+    method: 'POST', keepalive: true,
+    headers: { 'Content-Type': 'application/json', 'X-Voice-Session': String(s.session), 'X-Voice-Capability': s.capability },
+    body: JSON.stringify({ choice: state.choice || 'none', outcome, ...(reason ? { reason } : {}) }),
+  }).catch(() => {});
+}
 function cancelVoice(reason,options) {
   const wasBusy = voice.busy;
+  if (voice.phase === 'executing') voiceCancelReason = /^[a-z_]{1,40}$/.test(reason) ? reason : 'other';
   voice.cancel(reason,options);
   if (wasBusy) voiceNotice('voice.cancelled');
 }
@@ -140,6 +166,9 @@ async function loadVoice() {
 }
 function voicePress(source) {
   if (voice.busy || !voiceLocal || !voicePrepared || !voiceConfig || role !== 'pilot' || !deadman.engaged || !wsOpen() || !document.hasFocus() || document.visibilityState !== 'visible') return;
+  // Opening the microphone freezes an iPhone page for ~0.4 s: armed, that gap in commands makes
+  // the core HOLD (in the air) or LAND and disarm (on the floor). So it is only opened disarmed.
+  if (status?.state !== 'DISARMED' && !capture.liveMic()) { voiceNotice('voice.mic.closed.armed'); return; }
   voiceOwner = source;
   // Only silence the page: playing anything now could switch iOS audio away from the microphone.
   stopSpeaking();
@@ -157,7 +186,50 @@ function showVoiceAnswer(text, ms) {
   clearTimeout(showVoiceAnswer.timer);
   showVoiceAnswer.timer = setTimeout(() => { el.hidden = true; }, ms);
 }
-async function runVoiceInfo(choice) {
+// The greeting routine's two photos: shown together over the video for a moment (both are saved too).
+// A new run of the routine starts a fresh card.
+const wavePhotoUrls = [];
+let waveRun = 0;
+let wavePhotoRun = null;
+function hideWavePhoto() {
+  clearTimeout(hideWavePhoto.timer);
+  $('wave-photo').hidden = true;
+  for (const i of [1, 2]) { const img = $(`wave-photo-img-${i}`); img.removeAttribute('src'); img.hidden = i > 1; }
+  for (const url of wavePhotoUrls.splice(0)) URL.revokeObjectURL(url);
+  wavePhotoRun = null;
+}
+function showWavePhoto(blob, name) {
+  if (wavePhotoRun !== waveRun || wavePhotoUrls.length >= 2) hideWavePhoto();
+  wavePhotoRun = waveRun;
+  const url = URL.createObjectURL(blob);
+  wavePhotoUrls.push(url);
+  const img = $(`wave-photo-img-${wavePhotoUrls.length}`);
+  img.src = url;
+  img.hidden = false;
+  $('wave-photo').dataset.count = String(wavePhotoUrls.length);
+  $('wave-photo-name').textContent = name;
+  $('wave-photo').hidden = false;
+  clearTimeout(hideWavePhoto.timer);
+  hideWavePhoto.timer = setTimeout(hideWavePhoto, 20000);
+}
+$('wave-photo-close').addEventListener('click', (ev) => { ev.currentTarget.blur(); hideWavePhoto(); });
+
+// Saving a photo is a browser download, and a download can take focus from the window (download
+// prompt or bubble): on blur the page releases control and the core holds, then lands. Flown on
+// 2026-12-02: both greetings stopped at their first photo that way. So photos taken while not
+// DISARMED wait in memory and download once the drone is disarmed.
+const pendingPhotos = [];
+function keepPhoto(blob, name) {
+  if (status?.state === 'DISARMED') { saveBlob(blob, name); return true; }
+  pendingPhotos.push([blob, name]);
+  return false;
+}
+function savePendingPhotos() {
+  if (status?.state !== 'DISARMED') return;
+  for (const [blob, name] of pendingPhotos.splice(0)) saveBlob(blob, name);
+}
+
+async function runVoiceInfo(choice, meta = {}) {
   const lang = getLanguage();
   const answer = (text, ms = 8000) => { showVoiceAnswer(text, ms); speak(text, lang); };
   if (choice === 'status_report') {
@@ -165,13 +237,20 @@ async function runVoiceInfo(choice) {
     answer(statusSentence({ lang, state: status?.state, battery: telem.battery, link: linkFresh ? telem.link : null, flightMode: telem.flightMode }));
     return;
   }
+  if (choice === 'say_welcome') {   // the greeting routine, between its two photos
+    const text = t('voice.wave.welcome');
+    showVoiceAnswer(text, 3000);
+    speak(text, lang);
+    return;
+  }
   if (choice === 'describe_view' && voiceLooking) return;
   const frame = await grabFrame($('video'));
   if (!frame) { answer(t('no.action.error', { error: voiceError('no_video') }), 4000); return; }
   if (choice === 'take_photo') {
     const name = photoName(new Date());
-    saveBlob(frame, name);
-    showVoiceAnswer(t('voice.photo.saved', { name }), 4000);
+    const saved = keepPhoto(frame, name);
+    if (meta.sequence === 'wave') { showWavePhoto(frame, name); return; }   // only the greeting shows its photos; it speaks «¡Bienvenidos!» instead
+    showVoiceAnswer(t(saved ? 'voice.photo.saved' : 'voice.photo.queued', { name }), 4000);
     speak(t('voice.photo.taken'), lang);
     return;
   }
@@ -252,6 +331,7 @@ function handle(msg) {
       status = msg;
       statusAt = performance.now();
       if (prevState !== status.state) cancelVoice('state',{preserveReadiness:true});
+      if (prevState !== status.state) savePendingPhotos();
       if (enteringFailsafe(prevState, status.state)) startAgainAfterFailsafe();
       voice.onReadiness(status.voice);
       links.update(status, performance.now());
@@ -384,6 +464,16 @@ function startAgainAfterFailsafe() {
   disengage('failsafe',{preserveReadiness:true});
 }
 
+// A spoken answer or a silent recording can leave the microphone closed (iOS). Disarmed, reopen it
+// in the background so it is already open when the pilot arms; armed it is never opened (above).
+let voiceReopening = false;
+setInterval(() => {
+  if (!voicePrepared || !voiceLocal || role !== 'pilot' || status?.state !== 'DISARMED' || document.visibilityState !== 'visible'
+      || voice.busy || voiceReopening || capture.liveMic()) return;
+  voiceReopening = true;
+  capture.openMic().catch(() => {}).finally(() => { voiceReopening = false; });
+}, 1500);
+
 // 50 Hz control loop. Nothing is queued while disconnected or disengaged. In FAILSAFE every
 // input is held at neutral, throttle 0, whatever the pilot does.
 setInterval(() => {
@@ -405,7 +495,7 @@ setInterval(() => {
     mode: mode === 0 && !switches.turtle ? 'Normal' : null,
     voiceReady: status?.voice?.ready === true,
     voiceEpoch: status?.voice?.epoch,
-    statusAt, heldManual: manualHeld({ keys: heldFlightKeys.size, pointers: heldFlightPointers.values() }),
+    statusAt, heldManual: manualHeld({ keys: heldFlightKeys.size }),
   });
   lastCmd = locked ? lockedCommand(mode) : overlay;
   if (engaged && role === 'pilot') send(controlMessage(++seq, performance.now(), lastCmd, switches.wire(locked)));
@@ -600,7 +690,7 @@ function renderVoiceTests() {
     b.disabled = !voiceLocal || role !== 'pilot' || !voiceConfig || voice.busy;
   }
   const c = voiceConfig;
-  $('voice-tests-cal').textContent = c ? t('voice.tests.cal', { turn: c.turn?.degPerS ?? '—', move: c.move?.mPerS ?? '—', climb: c.climb?.mPerS ?? '—' })
+  $('voice-tests-cal').textContent = c ? t('voice.tests.cal', { turn: c.turn?.degPerS ?? '—', move: c.move?.mPerS ?? '—', climb: c.climb?.mPerS ?? '—', descend: c.descend?.mPerS ?? '—' })
     : t('voice.unavailable.on.this.connection');
 }
 $('btn-voice-tests').addEventListener('click', () => {
@@ -616,7 +706,33 @@ voiceTests.addEventListener('click', (ev) => {
   voice.runChoice(b.dataset.voiceChoice);
 });
 
-function render() { renderDisplay(); renderVoiceTests(); requestAnimationFrame(render); }
+// Saludar al público (desktop): runs the routine like the spoken command (practice while disarmed);
+// while it flies the same button stops it, and fills with the routine's progress.
+const waveBtn = $('btn-wave');
+let waveStartedAt = null;
+function renderWaveButton() {
+  const running = voice.phase === 'executing' && voice.choice === 'wave';
+  if (running && waveStartedAt === null) { waveStartedAt = performance.now(); waveRun += 1; }
+  if (!running) waveStartedAt = null;
+  const total = voiceConfig ? sequenceDurationMs('wave', voiceConfig) : null;
+  const state = running ? 'running' : 'idle';
+  if (waveBtn.dataset.state !== state) {
+    waveBtn.dataset.state = state;
+    $('btn-wave-label').dataset.i18n = running ? 'voice.wave.stop' : 'voice.wave.button';
+    $('btn-wave-label').textContent = t(running ? 'voice.wave.stop' : 'voice.wave.button');
+  }
+  waveBtn.style.setProperty('--progress', running && total ? String(Math.min(1, (performance.now() - waveStartedAt) / total)) : '0');
+  waveBtn.disabled = !running && (!voiceLocal || role !== 'pilot' || !voiceConfig || total === null || voice.busy);
+}
+waveBtn.addEventListener('click', (ev) => {
+  ev.currentTarget.blur();   // never keeps focus: Space/Enter stay with the flight keys
+  if (waveBtn.dataset.state === 'running') { cancelVoice('local'); voiceNotice('cancelled'); return; }
+  if (!deadman.engaged || !wsOpen()) { toast(() => t('press.take.control.to.fly')); return; }
+  primeSpeech();   // a click: lets the browser speak the practice answer
+  voice.runChoice('wave');
+});
+
+function render() { renderDisplay(); renderVoiceTests(); renderWaveButton(); requestAnimationFrame(render); }
 
 /** The radio as the link segment confirms it. 'down' needs evidence: the TX module is talking
  *  and link telemetry was seen but stopped or reports no uplink, or the core failed safe for
@@ -757,13 +873,14 @@ const stickSelector = '#stick-left, #stick-right, [data-step], #panel-step .axis
 const flightSelector = '#stick-left, #stick-right, #btn-arm, #btn-ack, #btn-take, #btn-hold-take, #btn-disarm, #btn-failsafe, #btn-hold-land, #btn-neutral, #btn-turtle, [data-mode], [data-speed], button[data-input], [data-step], [data-intensity], [data-cap], [data-key-cap], #panel-step .axis';
 for (const type of ['pointerdown','click','input','change']) document.addEventListener(type, ev => {
   if (!(ev.target instanceof Element) || !ev.target.closest(flightSelector)) return;
-  // Sticks: flying while talking, so only a running movement stops, never the listening. Any other
-  // flight control (mode, speed, turtle, arm, take...) changes what a command would do: it cancels voice.
-  if (ev.target.closest(stickSelector)) { if (voice.manualOverride()) voiceNotice('voice.cancelled'); }
+  // On-screen joysticks: touching or resting a thumb is not an input. Only a deflection beyond the
+  // neutral band stops a movement, and voice.apply() sees that in the command itself (it says why).
+  // Step buttons are deliberate inputs and stop a movement. Any other flight control (mode, speed,
+  // turtle, arm, take...) changes what a command would do: it cancels voice.
+  if (ev.target.closest('#stick-left, #stick-right')) { /* judged by deflection in voice.apply() */ }
+  else if (ev.target.closest(stickSelector)) { if (voice.manualOverride()) voiceNotice('voice.cancelled'); }
   else cancelVoice('manual');
-  if (type === 'pointerdown') heldFlightPointers.set(ev.pointerId, { throttle: !!ev.target.closest('#stick-left') });
 }, true);
-for (const type of ['pointerup','pointercancel','lostpointercapture']) document.addEventListener(type, ev => heldFlightPointers.delete(ev.pointerId), true);
 const STICK_CODES = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
 const flightCodes = new Set(['KeyW','KeyS','KeyA','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyT', ...Object.keys(SPEED_KEYS), ...Object.keys(KEY_ACTIONS), ...Object.keys(MODE_KEYS)]);
 document.addEventListener('keydown', ev => {
@@ -863,7 +980,6 @@ document.addEventListener('keyup', (ev) => {
 });
 const releaseKeys = () => {
   heldFlightKeys.clear();
-  heldFlightPointers.clear();
   keyboard.releaseAll();
   armKey.release();
 };

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CHOICES, DISTANCE_CHOICES, INFO_CHOICES, TURN_CHOICES, distanceDurationMs, turnDurationMs, validatePresets, VoiceManeuver } from '../js/voicemaneuver.js';
+import { CHOICES, DISTANCE_CHOICES, INFO_CHOICES, LAND_MS, SEQUENCE_CHOICES, THROTTLE_HOLD, TAKEOFF_MAX_MS, WELCOME_MS, TURN_CHOICES, distanceDurationMs, sequenceDurationMs, turnDurationMs, validatePresets, VoiceManeuver } from '../js/voicemaneuver.js';
 
 const manual = Object.freeze({ roll: 0, pitch: 0, yaw: 0, throttle: 237, mode: 0 });
 function fixture(presets) {
@@ -103,7 +103,7 @@ test('idle_passes_manual', () => {
 });
 
 test('catalog_directions_and_medium_duration', () => {
-  assert.equal(CHOICES.length, 33);
+  assert.equal(CHOICES.length, 35);
   for (const [direction, axes] of [
     ['forward', { pitch: 50 }], ['backward', { pitch: -50 }],
     ['left', { roll: -50 }], ['right', { roll: 50 }],
@@ -141,8 +141,9 @@ const withTurn = { shortMs: 250, mediumMs: 500, strength: 50, turn: TURN };
 test('presentation catalog: info commands, named turns and wave', () => {
   assert.deepEqual(INFO_CHOICES, ['describe_view', 'status_report', 'take_photo']);
   assert.deepEqual(TURN_CHOICES, ['turn_left_45', 'turn_right_45', 'turn_left_90', 'turn_right_90', 'turn_left_120', 'turn_right_120',
-    'turn_left_180', 'turn_right_180', 'turn_360', 'wave']);
-  for (const choice of [...INFO_CHOICES, ...TURN_CHOICES]) assert.ok(CHOICES.includes(choice), choice);
+    'turn_left_180', 'turn_right_180', 'turn_360', 'turn_left_360']);
+  assert.deepEqual(SEQUENCE_CHOICES, ['wave']);
+  for (const choice of [...INFO_CHOICES, ...TURN_CHOICES, ...SEQUENCE_CHOICES]) assert.ok(CHOICES.includes(choice), choice);
   assert.equal(CHOICES.at(-1), 'none');
 });
 
@@ -165,7 +166,7 @@ test('turn calibration is optional, copied and bounded so a full turn stays unde
 
 test('named turns are yaw-only, keep throttle and last deg / degPerS', () => {
   for (const [choice, yaw, ms] of [['turn_right_45', 300, 500], ['turn_right_90', 300, 1000], ['turn_left_90', -300, 1000], ['turn_left_120', -300, 1333],
-    ['turn_right_120', 300, 1333], ['turn_left_180', -300, 2000], ['turn_right_180', 300, 2000], ['turn_360', 300, 4000]]) {
+    ['turn_right_120', 300, 1333], ['turn_left_180', -300, 2000], ['turn_right_180', 300, 2000], ['turn_360', 300, 4000], ['turn_left_360', -300, 4000]]) {
     const { scheduler: s, at } = fixture(withTurn);
     assert.equal(turnDurationMs(choice, TURN), ms);
     assert.equal(s.start(choice), true, choice);
@@ -179,16 +180,52 @@ test('named turns are yaw-only, keep throttle and last deg / degPerS', () => {
   }
 });
 
-test('wave turns left, right twice as far, then left again to the starting heading', () => {
-  const { scheduler: s, at } = fixture(withTurn);
-  assert.equal(turnDurationMs('wave', TURN), 888);
-  assert.equal(s.start('wave'), true);
-  for (const [time, yaw] of [[0, -300], [221, -300], [222, 300], [665, 300], [666, -300], [887, -300]]) {
-    at(time);
-    assert.equal(s.apply(manual).yaw, yaw, `at ${time}`);
+// «Saluda al público», said armed on the floor: take off 1 m, forward 1 m, right 90°, a photo while
+// «¡Bienvenidos!» is said, a second photo, all while hovering, then land at minimum throttle. The
+// routine sets the throttle itself (the pilot's stick sits at the bottom after arming): hold = stick
+// centre, climb above it, land at 0 like the core's LANDING.
+test('the greeting routine: absolute throttle from the floor, timed steps, welcome+photo then photo events, then the pilot', () => {
+  const cal = { ...withTurn, move: { strength: 300, mPerS: 1 }, climb: { strength: 250, mPerS: 0.5 } };
+  const landMs = LAND_MS;
+  assert.equal(THROTTLE_HOLD, 500);
+  assert.equal(WELCOME_MS, 2500);
+  assert.equal(sequenceDurationMs('wave', cal), 2000 + 500 + 1000 + 500 + 1000 + 1000 + 2500 + 1000 + landMs);
+  assert.equal(turnDurationMs('wave', TURN), null);
+  for (const missing of ['turn', 'move', 'climb']) {
+    assert.equal(sequenceDurationMs('wave', { ...cal, [missing]: undefined }), null, missing);
+    assert.equal(fixture({ ...cal, [missing]: undefined }).scheduler.start('wave'), false, missing);
   }
-  at(888);
-  assert.deepEqual(s.apply(manual), manual);
+  const { scheduler: s, at } = fixture(cal);
+  assert.equal(s.start('wave'), true);
+  const floor = { ...manual, throttle: 0 };
+  const events = { 6000: ['say_welcome', 'take_photo'], 8500: ['take_photo'] };
+  for (const [time, expected] of [
+    [0, { throttle: 750 }], [1999, { throttle: 750 }], [2000, { throttle: 500 }], [2500, { pitch: 300, throttle: 500 }],
+    [3500, { throttle: 500 }], [4000, { yaw: 300, throttle: 500 }], [4999, { yaw: 300, throttle: 500 }], [5000, { throttle: 500 }],
+    [6000, { throttle: 500 }], [7000, { throttle: 500 }], [8500, { throttle: 500 }], [9499, { throttle: 500 }],
+    [9500, { throttle: 0 }], [9500 + landMs - 1, { throttle: 0 }],
+  ]) {
+    at(time);
+    assert.deepEqual(s.apply(floor), { ...floor, ...expected }, `at ${time}`);
+    assert.deepEqual(s.takeEvents(), events[time] ?? [], `events at ${time}`);
+  }
+  at(9500 + landMs);
+  assert.deepEqual(s.apply({ ...floor, throttle: 30 }), { ...floor, throttle: 30 }, 'the pilot has the throttle back');
+  assert.equal(s.busy, false);
+});
+
+test('the greeting climbs longer by takeoffMs (from the floor); takeoffMs is bounded and optional', () => {
+  const cal = { ...withTurn, move: { strength: 300, mPerS: 1 }, climb: { strength: 250, mPerS: 0.5 } };
+  assert.equal(sequenceDurationMs('wave', { ...cal, takeoffMs: 3000 }) - sequenceDurationMs('wave', cal), 3000);
+  const { scheduler: s, at } = fixture({ ...cal, takeoffMs: 3000 });
+  assert.equal(s.start('wave'), true);
+  const floor = { ...manual, throttle: 0 };
+  at(4999); assert.equal(s.apply(floor).throttle, 750, 'still climbing after the takeoff time');
+  at(5000); assert.equal(s.apply(floor).throttle, 500, 'then settles at the hold centre');
+  assert.equal(TAKEOFF_MAX_MS, 5000);
+  assert.equal(validatePresets({ shortMs: 250, mediumMs: 500, strength: 50, takeoffMs: 0 }).takeoffMs, 0);
+  for (const takeoffMs of [-1, 5001, 1.5, '3000']) assert.throws(() => validatePresets({ shortMs: 250, mediumMs: 500, strength: 50, takeoffMs }), String(takeoffMs));
+  assert.equal(distanceDurationMs('up_1m', { ...cal, takeoffMs: 3000 }), 2000, 'other climbs are unchanged');
 });
 
 test('turns need a calibration; info commands never move; turns leave repeat alone', () => {
@@ -210,10 +247,33 @@ const MOVE = Object.freeze({ strength: 300, mPerS: 1 });
 const CLIMB = Object.freeze({ strength: 250, mPerS: 0.5 });
 const withDistance = { shortMs: 250, mediumMs: 500, strength: 50, move: MOVE, climb: CLIMB };
 
-test('distance catalog: 1 and 2 m forward, backward and up; never down', () => {
-  assert.deepEqual(DISTANCE_CHOICES, ['forward_1m', 'forward_2m', 'backward_1m', 'backward_2m', 'up_1m', 'up_2m']);
+test('distance catalog: 1 and 2 m forward, backward and up; 1 m down only', () => {
+  assert.deepEqual(DISTANCE_CHOICES, ['forward_1m', 'forward_2m', 'backward_1m', 'backward_2m', 'up_1m', 'up_2m', 'down_1m']);
   for (const choice of DISTANCE_CHOICES) assert.ok(CHOICES.includes(choice));
-  assert.equal(CHOICES.some((c) => c.startsWith('down')), false);
+  assert.deepEqual(CHOICES.filter((c) => c.startsWith('down')), ['down_1m']);
+});
+
+const DESCEND = Object.freeze({ strength: 300, mPerS: 0.6 });
+test('down pulls the live hover throttle by its own calibration, clamped at 0, then gives it back', () => {
+  const presets = { ...withDistance, descend: DESCEND };
+  assert.deepEqual(validatePresets(presets).descend, DESCEND);
+  for (const bad of [{ strength: 401, mPerS: 0.6 }, { strength: 300, mPerS: 0.2 }, { strength: 300, mPerS: 2.5 }, { strength: 300 }]) {
+    assert.throws(() => validatePresets({ ...presets, descend: bad }), JSON.stringify(bad));
+  }
+  const { scheduler: s, at } = fixture(presets);
+  assert.equal(distanceDurationMs('down_1m', presets), 1667);
+  assert.equal(s.start('down_1m'), true);
+  at(0);
+  assert.deepEqual(s.apply({ ...manual, throttle: 520 }), { ...manual, throttle: 220 });
+  assert.equal(s.apply({ ...manual, throttle: 100 }).throttle, 0);
+  at(1667);
+  assert.deepEqual(s.apply({ ...manual, throttle: 520 }), { ...manual, throttle: 520 });
+});
+
+test('down never borrows the climb calibration', () => {
+  const { scheduler: s } = fixture(withDistance);
+  assert.equal(distanceDurationMs('down_1m', withDistance), null);
+  assert.equal(s.start('down_1m'), false);
 });
 
 test('move and climb calibrations are optional, copied and bounded to 8 s for 2 m', () => {
@@ -221,7 +281,7 @@ test('move and climb calibrations are optional, copied and bounded to 8 s for 2 
   assert.deepEqual([out.move, out.climb], [MOVE, CLIMB]);
   assert.notEqual(out.move, MOVE);
   assert.deepEqual(validatePresets({ shortMs: 250, mediumMs: 500, strength: 50, move: null, climb: undefined }), { shortMs: 250, mediumMs: 500, strength: 50 });
-  for (const [key, bad] of [['move', { strength: 501, mPerS: 1 }], ['move', { strength: 300, mPerS: 0.2 }], ['move', { strength: 300, mPerS: 3.5 }],
+  for (const [key, bad] of [['move', { strength: 1001, mPerS: 1 }], ['move', { strength: 300, mPerS: 0.09 }], ['move', { strength: 300, mPerS: 3.5 }],
     ['climb', { strength: 401, mPerS: 0.5 }], ['climb', { strength: 250, mPerS: 0.2 }], ['climb', { strength: 250, mPerS: 2.5 }],
     ['climb', { strength: 250 }], ['move', { strength: 300, mPerS: 1, x: 1 }], ['move', 'fast']]) {
     assert.throws(() => validatePresets({ ...withDistance, [key]: bad }), `${key} ${JSON.stringify(bad)}`);

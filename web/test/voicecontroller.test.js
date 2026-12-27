@@ -172,7 +172,7 @@ for(const execution of ['enabled','dry-run'])test(`${execution}: info commands a
 });
 test('info result is dropped when the page is no longer safe to act on',async()=>{const s=setup();const {p}=await submitted(s);s.reply({choice:'take_photo'});await p;s.c.apply(manual,{...context,visible:false});s.c.apply(manual,context);assert.deepEqual(s.infos,[]);});
 for(const execution of ['enabled','dry-run'])test(`${execution}: a turn without calibration reports it and does not start`,async()=>{const s=setup(execution);const {p}=await submitted(s);s.reply({choice:'turn_360'});await p;s.c.apply(manual,context);assert.equal(s.starts,0);assert.equal(s.states.at(-1).error,'turn_uncalibrated');});
-test('a calibrated turn starts like any live maneuver',async()=>{const s=setup('enabled',null,TURN);const {p}=await submitted(s);s.reply({choice:'wave'});await p;s.c.apply(manual,context);assert.equal(s.starts,1);assert.equal(s.states.at(-1).phase,'executing');});
+test('a calibrated turn starts like any live maneuver',async()=>{const s=setup('enabled',null,TURN);const {p}=await submitted(s);s.reply({choice:'turn_right_90'});await p;s.c.apply(manual,context);assert.equal(s.starts,1);assert.equal(s.states.at(-1).phase,'executing');});
 test('configure keeps a valid turn calibration and rejects a bad one',()=>{const s=setup('enabled',null,TURN);assert.deepEqual(s.c.config.turn,TURN);assert.throws(()=>s.c.configure({execution:'enabled',shortMs:250,mediumMs:500,strength:50,turn:{strength:1001,degPerS:90}}));});
 
 for(const execution of ['enabled','dry-run'])test(`${execution}: a distance without its calibration reports it and does not start`,async()=>{const s=setup(execution,null,TURN);const {p}=await submitted(s);s.reply({choice:'up_1m'});await p;s.c.apply(manual,context);assert.equal(s.starts,0);assert.equal(s.states.at(-1).error,'distance_uncalibrated');});
@@ -194,11 +194,12 @@ test('a resting thumb (up to 6 % on roll/pitch/yaw) does not cancel; a deliberat
  s.reply();await p;s.c.apply({...manual,yaw:60},context);assert.equal(s.starts,1);
  s.c.maneuver.busy=true;s.c.apply({...manual,yaw:61},context);assert.equal(s.c.busy,false,'a real yaw input must cancel');
 });
-test('holding only the throttle stick is not held manual control; any other held stick or key is',()=>{
- assert.equal(manualHeld({keys:0,pointers:[]}),false);
- assert.equal(manualHeld({keys:0,pointers:[{throttle:true}]}),false);
- assert.equal(manualHeld({keys:0,pointers:[{throttle:true},{throttle:false}]}),true);
- assert.equal(manualHeld({keys:1,pointers:[]}),true);
+// Pilots keep both thumbs on the on-screen sticks: a resting thumb is not held manual control (only
+// a deflection beyond the neutral band is); a held flight key is.
+test('only a held flight key is held manual control; thumbs resting on the sticks are not',()=>{
+ assert.equal(manualHeld({keys:0}),false);
+ assert.equal(manualHeld({keys:0,pointers:[{throttle:false},{throttle:true}]}),false);
+ assert.equal(manualHeld({keys:1}),true);
 });
 
 // Flying while talking: the sticks never stop the listening, only a movement.
@@ -241,7 +242,7 @@ test('runChoice: disarmed is practice, dry-run is simulation, info goes to the p
  const a=setup('enabled',null,TURN);a.c.onReadiness({ready:false,reason:'not_armed',epoch:1});
  a.c.runChoice('turn_360');a.c.apply(manual,{...context,armed:false,voiceReady:false});
  assert.equal(a.starts,0);assert.deepEqual([a.states.at(-1).practice,a.states.at(-1).choice],[true,'turn_360']);
- const b=setup('dry-run',null,TURN);b.c.runChoice('wave');b.c.apply(manual,context);
+ const b=setup('dry-run',null,TURN);b.c.runChoice('turn_360');b.c.apply(manual,context);
  assert.equal(b.starts,0);assert.equal(b.states.at(-1).dryRun,true);
  const c=setup('enabled');c.c.runChoice('status_report');c.c.apply(manual,context);assert.deepEqual(c.infos,['status_report']);
 });
@@ -257,4 +258,91 @@ test('runChoice: a stick touched when it is due to start keeps it from moving',a
  const s=setup('enabled',null,TURN);s.c.runChoice('turn_right_90');
  s.c.apply({...manual,pitch:300},{...context,heldManual:true});
  assert.equal(s.starts,0);assert.equal(s.states.at(-1).error,'sticks_in_use');
+});
+
+// Why a recognized command did not fly is always shown (and reported to the gateway log).
+test('a result refused by flight state says why; a movement stopped by a stick says so',async()=>{
+ const s=setup('enabled',null,TURN);const {p}=await submitted(s);s.reply({choice:'turn_right_90'});await p;
+ s.c.apply(manual,{...context,statusAt:-1000});
+ assert.equal(s.starts,0);assert.deepEqual([s.states.at(-1).error,s.states.at(-1).reason],['not_ready','core_stale']);
+ const m=setup('enabled',null,TURN);const {p:q}=await submitted(m);m.reply({choice:'turn_right_90'});await q;
+ m.c.apply(manual,{...context,mode:null});assert.deepEqual([m.states.at(-1).error,m.states.at(-1).reason],['not_ready','not_normal']);
+ const t=setup('enabled',null,TURN);const {p:r}=await submitted(t);t.reply({choice:'turn_right_90'});await r;
+ t.c.apply(manual,context);assert.equal(t.c.phase,'executing');
+ t.c.apply({...manual,yaw:200},context);assert.equal(t.c.busy,false);assert.equal(t.states.at(-1).error,'stopped_by_sticks');
+});
+
+const FULL={turn:{strength:700,degPerS:37},move:{strength:450,mPerS:0.6},climb:{strength:400,mPerS:0.4}};
+function live(armedCommands){let t=0;const states=[],infos=[];
+ const c=new VoiceController({capture:{cancel(){}},maneuver:new VoiceManeuver({now:()=>t}),now:()=>t,onState:s=>states.push(s),onInfo:x=>infos.push(x)});
+ c.configure({execution:'enabled',shortMs:250,mediumMs:500,strength:50,...FULL,...(armedCommands?{armedCommands}:{})});
+ c.setSession({session:'s',capability:'c'});c.onReadiness({ready:true,reason:'ready',epoch:1});
+ return {c,states,infos,at:v=>{t=v;},ctx:()=>({...context,statusAt:t})};}
+test('armedCommands "presentation": in flight only the greeting routine moves; info and practice still work',()=>{
+ const s=live('presentation');
+ assert.equal(s.c.runChoice('turn_right_90'),true);s.c.apply(manual,s.ctx());
+ assert.equal(s.c.busy,false);assert.equal(s.states.at(-1).error,'presentation_only');
+ assert.equal(s.c.runChoice('take_photo'),true);s.c.apply(manual,s.ctx());assert.deepEqual(s.infos,['take_photo']);
+ assert.equal(s.c.runChoice('wave'),true);s.c.apply(manual,s.ctx());assert.equal(s.c.phase,'executing');
+ s.c.cancel('x');s.c.onReadiness({ready:false,reason:'not_armed',epoch:1});
+ assert.equal(s.c.runChoice('turn_right_90'),true);s.c.apply(manual,{...s.ctx(),armed:false,voiceReady:false});
+ assert.equal(s.states.at(-1).practice,true,'disarmed practice is unchanged');
+ assert.throws(()=>s.c.configure({execution:'enabled',shortMs:250,mediumMs:500,strength:50,armedCommands:'some'}));
+ assert.equal(live().c.config.armedCommands,'all');
+});
+test('armed on the floor, the greeting takes off, flies its steps, says welcome while photographing, photographs again and lands',()=>{
+ const s=live('presentation');s.c.runChoice('wave');
+ const floor={...manual,throttle:0};
+ const seen=[];for(let t=0;t<=21000;t+=20){s.at(t);seen.push([t,s.c.apply(floor,s.ctx())]);}
+ const at=ms=>seen.find(([t])=>t>=ms)[1];
+ assert.equal(at(100).throttle,900,'take off and climb above the hold centre');
+ assert.deepEqual([at(2700).pitch,at(2700).throttle],[0,500],'settle at the hold centre');
+ assert.deepEqual([at(4000).pitch,at(4000).throttle],[450,500],'forward');
+ assert.equal(at(6000).yaw,700,'turn right');
+ assert.deepEqual([at(10000).yaw,at(10000).throttle],[0,500],'hover while greeting');
+ assert.deepEqual(s.infos,['say_welcome','take_photo','take_photo']);
+ assert.equal(at(13000).throttle,0,'land at minimum throttle');
+ assert.equal(s.c.busy,false);assert.equal(at(21000).throttle,0,'the pilot has the throttle back');
+ assert.equal(s.c.phase,'idle');
+});
+test('during the greeting the pilot takes over by moving the throttle stick (or any other stick)',()=>{
+ const s=live('presentation');s.c.runChoice('wave');
+ s.at(0);s.c.apply({...manual,throttle:0},s.ctx());assert.equal(s.c.phase,'executing');
+ s.at(500);s.c.apply({...manual,throttle:50},s.ctx());assert.equal(s.c.busy,true,'a resting thumb is not a take-over');
+ s.at(1000);const out=s.c.apply({...manual,throttle:300},s.ctx());
+ assert.equal(s.c.busy,false);assert.equal(out.throttle,300);assert.equal(s.states.at(-1).error,'stopped_by_sticks');
+});
+test('the greeting needs the turn, move and climb calibrations',()=>{
+ const s=setup('enabled',null,TURN);s.c.runChoice('wave');s.c.apply(manual,context);
+ assert.equal(s.starts,0);assert.equal(s.states.at(-1).error,'sequence_uncalibrated');
+});
+
+// «Sube un metro» said armed on the floor (throttle stick at the bottom): climb from the hold centre,
+// then hold the height until the pilot takes the throttle.
+test('a climb from the floor takes off from the hold centre and then holds the height for the pilot',()=>{
+ const s=live();const floor={...manual,throttle:0};
+ assert.equal(s.c.runChoice('up_1m'),true);
+ s.at(0);assert.equal(s.c.apply(floor,s.ctx()).throttle,900,'climb from the centre, not from the stick');
+ s.at(2600);const after=s.c.apply(floor,s.ctx());
+ assert.equal(after.throttle,500,'then hold at the centre');assert.equal(s.c.holding,true);
+ assert.deepEqual([s.states.at(-1).phase,s.states.at(-1).holding],['idle',true]);
+ s.at(3000);assert.equal(s.c.apply({...floor,throttle:40},s.ctx()).throttle,500,'a resting thumb keeps the hold');
+ assert.equal(s.c.apply({...floor,yaw:300},s.ctx()).throttle,500,'steering keeps the hold');
+ assert.equal(s.c.runChoice('up_1m'),true);s.at(3100);assert.equal(s.c.apply(floor,s.ctx()).throttle,900,'another climb is relative to the hold');
+ s.at(6000);assert.equal(s.c.apply(floor,s.ctx()).throttle,500);
+ s.at(6100);assert.equal(s.c.apply({...floor,throttle:450},s.ctx()).throttle,450,'picked up at the centre');assert.equal(s.c.holding,false);
+});
+test('the height hold ends with C, on disarm or a lost page, but not when a stick stops a movement',()=>{
+ const start=()=>{const s=live();s.c.runChoice('up_1m');s.at(0);s.c.apply({...manual,throttle:0},s.ctx());s.at(2600);s.c.apply({...manual,throttle:0},s.ctx());assert.equal(s.c.holding,true);return s;};
+ const a=start();a.c.cancel('local');assert.equal(a.c.apply({...manual,throttle:0},a.ctx()).throttle,0,'C: the throttle goes back to the stick');
+ const b=start();assert.equal(b.c.apply({...manual,throttle:0},{...b.ctx(),armed:false}).throttle,0);assert.equal(b.c.holding,false);
+ const c=start();c.c.apply({...manual,throttle:0},{...c.ctx(),visible:false});assert.equal(c.c.holding,false);
+ const d=start();d.c.runChoice('forward_1m');d.at(2700);d.c.apply({...manual,throttle:0},d.ctx());
+ d.at(2800);assert.equal(d.c.apply({...manual,throttle:0,pitch:300},d.ctx()).throttle,500,'a stick stops the movement, the height stays held');
+ assert.equal(d.states.at(-1).error,'stopped_by_sticks');assert.equal(d.c.holding,true);
+ const e=start();e.c.runChoice('wave');e.at(2700);e.c.apply({...manual,throttle:0},e.ctx());assert.equal(e.c.holding,false,'the greeting sets the throttle itself and lands');
+});
+test('a climb said while the pilot hovers on the stick stays relative to the stick, with no hold',()=>{
+ const s=live();s.c.runChoice('up_1m');s.at(0);assert.equal(s.c.apply({...manual,throttle:520},s.ctx()).throttle,920);
+ s.at(2600);assert.equal(s.c.apply({...manual,throttle:520},s.ctx()).throttle,520);assert.equal(s.c.holding,false);
 });

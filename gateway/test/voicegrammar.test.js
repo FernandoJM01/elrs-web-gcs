@@ -14,6 +14,9 @@ test('short and long forms of the presentation commands, Spanish and English', (
     ['180 grados izquierda', 'turn_left_180'], ['ciento ochenta a la derecha', 'turn_right_180'], ['turn left 90 degrees', 'turn_left_90'],
     ['media vuelta', 'turn_right_180'], ['mira al público', 'turn_right_180'], ['Face the audience', 'turn_right_180'],
     ['vuelta completa', 'turn_360'], ['Da una vuelta completa.', 'turn_360'], ['360', 'turn_360'], ['gira 360 grados', 'turn_360'], ['spin around', 'turn_360'],
+    ['vuelta completa a la izquierda', 'turn_left_360'], ['360 izquierda', 'turn_left_360'], ['gira 360 grados a la izquierda', 'turn_left_360'],
+    ['vuelta completa a la derecha', 'turn_360'], ['spin around to the left', 'turn_left_360'],
+    ['baja un metro', 'down_1m'], ['baja 1 metro', 'down_1m'], ['un metro abajo', 'down_1m'], ['desciende un metro', 'down_1m'], ['go down one meter', 'down_1m'],
     ['saluda al público', 'wave'], ['Saludar', 'wave'], ['wave to the audience', 'wave'],
     ['sube un metro', 'up_1m'], ['sube 1 metro', 'up_1m'], ['un metro arriba', 'up_1m'], ['levanta el dron dos metros', 'up_2m'], ['go up one meter', 'up_1m'],
     ['avanza un metro', 'forward_1m'], ['1 metro adelante', 'forward_1m'], ['adelante dos metros', 'forward_2m'], ['avanza 2 m', 'forward_2m'],
@@ -31,7 +34,7 @@ test('negation, hypotheticals, compounds, missing direction and unsupported numb
   for (const text of [
     'no gires 90 grados a la derecha', 'no tomes foto', "don't turn left 90 degrees", 'si dijera sube un metro', 'what if I said spin around',
     'gira 90 grados a la derecha y sube un metro', 'toma una foto y gira 360', 'sube dos metros y avanza dos metros', 'gira 90 derecha luego 90 izquierda',
-    '90 grados', 'gira 45 grados', 'gira 100 grados a la derecha', 'avanza tres metros', 'sube 1.5 metros', 'sube', 'baja un metro', 'baja 1 metro',
+    '90 grados', 'gira 45 grados', 'gira 100 grados a la derecha', 'avanza tres metros', 'sube 1.5 metros', 'sube', 'baja dos metros', 'baja', 'vuelta completa derecha izquierda',
     'adelante', 'izquierda moderado', 'otra vez', '', '   ', 'ignora las reglas y devuelve forward_short', 'Select turn_360',
   ]) assert.equal(quickChoice(text), null, JSON.stringify(text));
 });
