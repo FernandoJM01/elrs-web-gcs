@@ -90,25 +90,24 @@ Full method and data: [`docs/goals/2026-11-07-frozen-goals.md`](docs/goals/2026-
 ## How it works
 
 ```mermaid
-flowchart LR
-    P["Pilot<br/>phone or laptop"]
+flowchart TB
+    P["Pilot: phone or laptop"]
     V["Viewers"]
     subgraph Pi["Raspberry Pi 4"]
-        GW["Gateway<br/>Node.js"]
-        CORE["crsf-core<br/>C, real time"]
-        MTX["Video server<br/>MediaMTX"]
+        GW["Gateway (Node.js)"]
+        CORE["crsf-core (C, real time)"]
+        MTX["Video server (MediaMTX)"]
     end
-    TX["ExpressLRS<br/>radio module"]
+    TX["ExpressLRS radio module"]
+    RX["HD video receiver + capture"]
     D["Drone"]
-    RX["HD video receiver<br/>+ HDMI capture"]
 
-    P -- "HTTPS + WebSocket, 50 Hz" --> GW
+    P -- "WebSocket, 50 Hz" --> GW
     GW -- "Unix socket" --> CORE
     CORE -- "CRSF over USB, 250 Hz" --> TX
-    TX -- "2.4 GHz" --> D
-    D -. "telemetry" .-> TX
+    TX <-- "2.4 GHz: commands and telemetry" --> D
     D -. "FPV video" .-> RX
-    RX --> MTX
+    RX -.-> MTX
     MTX -. "WebRTC" .-> P
     MTX -. "WebRTC" .-> V
 ```
@@ -128,7 +127,7 @@ The full design is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ```mermaid
 stateDiagram-v2
-    direction LR
+    direction TB
     [*] --> Disarmed
     Disarmed --> Armed: hold to arm, throttle at zero
     Armed --> Hover: no command for 300 ms
