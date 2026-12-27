@@ -15,13 +15,28 @@
 
 Engineering capstone project (*Proyecto Terminal*), Universidad Iberoamericana, Mexico City, Fall 2026.
 
-[Problem](#the-problem) · [Results](#measured-results) · [Features](#what-it-does) · [Architecture](#how-it-works) · [Safety](#safety-by-design) · [Enclosure](#the-enclosure) · [Run it](#run-it) · [Team](#team-and-contributions)
+[Demo](#real-flights-what-happens-when-the-pilot-loses-control) · [Problem](#the-problem) · [Results](#measured-results) · [Features](#what-it-does) · [Architecture](#how-it-works) · [Safety](#safety-by-design) · [Enclosure](#the-enclosure) · [Run it](#run-it) · [Team](#team-and-contributions)
 
 ## At a glance
 
 | 250 Hz | 33 ms | 781 ms | 0 |
 |:---:|:---:|:---:|:---:|
 | radio command stream | median control latency through an internet tunnel | mean camera-to-screen video latency | missed command slots in 5 test runs |
+
+## Real flights: what happens when the pilot loses control
+
+<table>
+<tr>
+<td width="36%"><img src="docs/images/demo-hover-then-land.webp" alt="Real flight: the pilot loses control, the drone hovers for about 7 seconds and then lands by itself"></td>
+<td width="64%"><img src="docs/images/demo-pilot-handover.webp" alt="Real flight: the first pilot loses control, the drone hovers and a second signed-in pilot takes over from another phone"></td>
+</tr>
+<tr>
+<td valign="top"><b>1. Hover, then land.</b> The drone waits about 7 seconds for the pilot to retake control. If nobody does, it descends and lands by itself.</td>
+<td valign="top"><b>2. A second pilot takes over.</b> If another signed-in pilot is on standby, they can take control from their own phone while the drone hovers.</td>
+</tr>
+</table>
+
+<sub>Lab flights controlled from phone browsers, shown at normal speed.</sub>
 
 ## The problem
 
@@ -243,6 +258,12 @@ python3 -m unittest discover -s tools/analysis -t tools/analysis
 ## Team and contributions
 
 A team project by **Fernando Juárez Medrano** ([@FernandoJM01](https://github.com/FernandoJM01)) and **Miguel Ángel Álvarez** ([@AustenLynn](https://github.com/AustenLynn)). The shared team repository is [AustenLynn/elrs-web-gcs](https://github.com/AustenLynn/elrs-web-gcs).
+
+<img src="docs/images/team-lab.webp" alt="The two team members testing the pilot page on their phones in the lab" width="640">
+
+<sub>Testing the pilot page on two phones in the IBERO lab.</sub>
+
+> **About the commit history:** we worked side by side in the university lab and committed much of our shared work from Miguel's account. The number of commits per person doesn't show who wrote what.
 
 Fernando's work includes:
 
