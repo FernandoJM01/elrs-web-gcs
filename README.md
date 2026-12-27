@@ -263,7 +263,7 @@ A team project by **Fernando Juárez Medrano** ([@FernandoJM01](https://github.c
 
 <sub>Testing the pilot page on two phones in the IBERO lab.</sub>
 
-> **About the commit history:** we worked side by side in the university lab and committed much of our shared work from Miguel's account.
+> **About the commit history:** we worked side by side in the university lab and committed much of our shared work from Miguel's account. The number of commits per person doesn't show who wrote what.
 
 Fernando's work includes:
 
